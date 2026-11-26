@@ -49,7 +49,7 @@ where
 
 import Circuit.Category (K (..))
 import Circuit.Category qualified as Cat
-import Circuit.Body (Poles (..), close, polesK, unclose)
+import Circuit.Channel (Poles (..), close, polesK, unclose)
 import Control.Applicative
 import Control.Concurrent.Async (async, cancel)
 import Control.Concurrent.STM
@@ -215,7 +215,7 @@ openIO q = do
 -- @e1@ into the right end.  The returned 'Poles' uses @e1@ for input and the
 -- built right end for output; the close action cancels the pump.
 --
--- This is the composition that 'Circuit.Machine.composePoles' cannot express:
+-- This is the composition that 'Circuit.Channel.composePoles' cannot express:
 -- the intermediate carrier is a real queue (the residual's home) rather than
 -- the unit type, so a multi-read consumer can accumulate inputs before
 -- emitting.
