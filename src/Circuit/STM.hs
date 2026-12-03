@@ -48,9 +48,9 @@ module Circuit.STM
 where
 
 import Circuit.Category (K (..))
-import Circuit.Category qualified as Cat
-import Circuit.Channel (Poles (..), close, polesK, unclose)
-import Control.Applicative
+import Circuit.Channel (Channel (..), Poles)
+import Circuit.Tensor (Const (..))
+import Control.Applicative ((<|>))
 import Control.Concurrent.Async (async, cancel)
 import Control.Concurrent.STM
 import Control.Monad (forever, void)
@@ -151,15 +151,21 @@ openHaltChannel = HaltChannel <$> openLinearChannelSTM
 
 -- | Write a token to a halt-mark channel.
 writeHaltChannel :: forall a (p :: ChannelPolicy a). HaltChannel p -> a -> STM ()
-writeHaltChannel (HaltChannel ends) = runK (commit ends)
+writeHaltChannel (HaltChannel ends) = runK (commit ends) . Const
 
 -- | Read a token from a halt-mark channel.
 readHaltChannel :: forall a (p :: ChannelPolicy a). HaltChannel p -> STM a
-readHaltChannel (HaltChannel ends) = runK (emit ends) ()
+readHaltChannel (HaltChannel ends) = payload <$> runK (emit ends) ()
 
 -- | Unit ends specialised to 'K STM'.
 unitEndsSTM :: Poles () (K STM) () ()
 unitEndsSTM = polesK (const (pure ())) (pure ())
+
+polesK :: (Functor m) => (a -> m ()) -> m b -> Poles () (K m) a b
+polesK write receive =
+  Channel
+    (K (\(Const a) -> write a))
+    (K (\() -> Const <$> receive))
 
 -- | The raw write/read primitives of a queue strategy, as used by 'openSTM'.
 endsSTM :: Queue a -> STM (a -> STM (), STM a)
@@ -204,8 +210,8 @@ openSTM q = do
 openIO :: Queue a -> IO (Poles () (K IO) a a)
 openIO q = do
   e <- atomically (openSTM q)
-  let Poles (K write) _ (K receive) = e
-  pure (polesK (atomically . write) (atomically (receive ())))
+  let Channel (K write) (K receive) = e
+  pure (polesK (atomically . write . Const) (atomically (payload <$> receive ())))
 
 -- | Sequential composition of two allocated ends via an intermediate queue
 -- and a pump.
@@ -215,10 +221,8 @@ openIO q = do
 -- @e1@ into the right end.  The returned 'Poles' uses @e1@ for input and the
 -- built right end for output; the close action cancels the pump.
 --
--- This is the composition that 'Circuit.Channel.composePoles' cannot express:
--- the intermediate carrier is a real queue (the residual's home) rather than
--- the unit type, so a multi-read consumer can accumulate inputs before
--- emitting.
+-- The intermediate carrier is a real queue rather than the unit channel, so a
+-- multi-read consumer can accumulate inputs before emitting.
 pipeEnds ::
   forall a b c.
   Poles () (K IO) a b ->
@@ -227,13 +231,11 @@ pipeEnds ::
 pipeEnds e1 makeE2 = do
   q <- newTQueueIO
   e2 <- makeE2 q
-  let unitEnds :: Poles () (K IO) () ()
-      unitEnds = unclose Cat.id
-      readFromE1 :: IO b
-      readFromE1 = runK (close (Poles (commit unitEnds) (commit unitEnds) (emit e1))) ()
+  let readFromE1 :: IO b
+      readFromE1 = payload <$> runK (emit e1) ()
       writeToE2 :: b -> IO ()
-      writeToE2 = runK (close (Poles (commit e2) (commit e2) (emit unitEnds)))
+      writeToE2 = runK (commit e2) . Const
   pump <- async . forever $ do
     x <- readFromE1
     writeToE2 x
-  pure (Poles (commit e1) (commit e1) (emit e2), cancel pump)
+  pure (Channel (commit e1) (emit e2), cancel pump)
