@@ -6,7 +6,6 @@
 -- here; there is no appeal to "the existing behaviour".
 module Main (main) where
 
-import Circuit.Axioma.Test (runCheck)
 import Circuit.Category (K (..), runK)
 import Circuit.Channel (Channel (..), Poles)
 import Circuit.STM
@@ -45,6 +44,12 @@ writeEndIO e = runK (commit e) . Const
 -- | Read end of an IO pair.
 readEndIO :: Poles () (K IO) a a -> IO a
 readEndIO e = payload <$> runK (emit e) ()
+
+-- | Print one named check's verdict and return it.
+runCheck :: String -> Bool -> IO Bool
+runCheck label ok = do
+  putStrLn ((if ok then "PASS " else "FAIL ") <> label)
+  pure ok
 
 -- | Whether the transaction fails to complete within 'patience'.
 blocksSTM :: STM a -> IO Bool
